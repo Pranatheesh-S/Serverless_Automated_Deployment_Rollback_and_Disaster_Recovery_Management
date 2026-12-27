@@ -1,0 +1,140 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Development-only task application delivery pipeline
+Parameters:
+  ConnectionArn:
+    Type: String
+    Description: Existing AWS GitHub connection ARN
+  RepositoryId:
+    Type: String
+    Description: GitHub owner and repository
+  BranchName:
+    Type: String
+    Default: main
+  ArtifactBucket:
+    Type: String
+    Description: Existing S3 bucket for pipeline and packaged artifacts
+  PipelineRoleArn:
+    Type: String
+  BuildRoleArn:
+    Type: String
+  CloudFormationRoleArn:
+    Type: String
+  LambdaExecutionRoleArn:
+    Type: String
+  BuildFailureTopicArn:
+    Type: String
+    Description: Existing SNS topic for build failure notifications
+  CodeDeployRoleArn:
+    Type: String
+  DeploymentTopicArn:
+    Type: String
+  HistoryTableName:
+    Type: String
+  HistoryReaderRoleArn:
+    Type: String
+Resources:
+  BuildFailureNotification:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source:
+          - aws.codebuild
+        detail-type:
+          - CodeBuild Build State Change
+        detail:
+          project-name:
+            - !Ref BuildProject
+          build-status:
+            - FAILED
+            - FAULT
+            - TIMED_OUT
+            - STOPPED
+      Targets:
+        - Id: BuildFailureTopic
+          Arn: !Ref BuildFailureTopicArn
+  BuildProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      ServiceRole: !Ref BuildRoleArn
+      Source:
+        Type: CODEPIPELINE
+        BuildSpec: buildspec.yml
+      Artifacts:
+        Type: CODEPIPELINE
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/standard:7.0
+        EnvironmentVariables:
+          - Name: PACKAGE_BUCKET
+            Value: !Ref ArtifactBucket
+  DevelopmentPipeline:
+    Type: AWS::CodePipeline::Pipeline
+    Properties:
+      RoleArn: !Ref PipelineRoleArn
+      ArtifactStore:
+        Type: S3
+        Location: !Ref ArtifactBucket
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: GitHub
+              ActionTypeId:
+                Category: Source
+                Owner: AWS
+                Provider: CodeStarSourceConnection
+                Version: '1'
+              Configuration:
+                ConnectionArn: !Ref ConnectionArn
+                FullRepositoryId: !Ref RepositoryId
+                BranchName: !Ref BranchName
+              OutputArtifacts:
+                - Name: SourceArtifact
+              RunOrder: 1
+        - Name: BuildAndTest
+          Actions:
+            - Name: Build
+              ActionTypeId:
+                Category: Build
+                Owner: AWS
+                Provider: CodeBuild
+                Version: '1'
+              Configuration:
+                ProjectName: !Ref BuildProject
+              InputArtifacts:
+                - Name: SourceArtifact
+              OutputArtifacts:
+                - Name: BuildArtifact
+              RunOrder: 1
+        - Name: Approval
+          Actions:
+            - Name: ApproveDevelopment
+              ActionTypeId:
+                Category: Approval
+                Owner: AWS
+                Provider: Manual
+                Version: '1'
+              RunOrder: 1
+        - Name: Development
+          Actions:
+            - Name: Deploy
+              ActionTypeId:
+                Category: Deploy
+                Owner: AWS
+                Provider: CloudFormation
+                Version: '1'
+              Configuration:
+                ActionMode: CREATE_UPDATE
+                StackName: !Sub '${AWS::StackName}-dev'
+                TemplatePath: BuildArtifact::packaged.yaml
+                TemplateConfiguration: BuildArtifact::pipelines/deployment-dev.json
+                RoleArn: !Ref CloudFormationRoleArn
+                ParameterOverrides: !Sub '{"LambdaExecutionRoleArn":"${LambdaExecutionRoleArn}","CodeDeployRoleArn":"${CodeDeployRoleArn}","DeploymentTopicArn":"${DeploymentTopicArn}","HistoryTableName":"${HistoryTableName}","HistoryReaderRoleArn":"${HistoryReaderRoleArn}"}'
+              InputArtifacts:
+                - Name: BuildArtifact
+              RunOrder: 1
+Outputs:
+  PipelineName:
+    Value: !Ref DevelopmentPipeline
+  BuildProjectName:
+    Value: !Ref BuildProject

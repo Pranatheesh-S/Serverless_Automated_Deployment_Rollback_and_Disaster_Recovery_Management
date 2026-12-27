@@ -1,0 +1,212 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Task management REST API and persistent task storage
+Parameters:
+  LambdaExecutionRoleArn:
+    Type: String
+    Description: Existing execution role ARN supplied by the platform operator
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [7, 14, 30, 60, 90]
+    Description: Retention period for Lambda application logs
+  CommitId:
+    Type: String
+    Default: local
+  ApplicationVersion:
+    Type: String
+    Default: local
+  BuildTimestamp:
+    Type: String
+    Default: local
+  CodeDeployRoleArn:
+    Type: String
+    Description: Existing CodeDeploy service role ARN
+  DeploymentTopicArn:
+    Type: String
+    Description: Existing SNS topic for deployment notifications
+  LambdaErrorThreshold:
+    Type: Number
+    Default: 1
+    MinValue: 1
+  ApiServerErrorThreshold:
+    Type: Number
+    Default: 1
+    MinValue: 1
+  HistoryTableName:
+    Type: String
+    Description: Existing operational history table name
+  HistoryReaderRoleArn:
+    Type: String
+    Description: Existing execution role for history queries
+Resources:
+  ApiErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: API Gateway server errors during task API deployment
+      Namespace: AWS/ApiGateway
+      MetricName: 5XXError
+      Dimensions:
+        - Name: ApiName
+          Value: !Sub '${AWS::StackName}-tasks'
+        - Name: Stage
+          Value: v1
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 1
+      Threshold: !Ref ApiServerErrorThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref DeploymentTopicArn
+  TaskErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Errors on the live task API alias during deployment
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref TaskFunction
+        - Name: Resource
+          Value: !Sub '${TaskFunction}:live'
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 1
+      Threshold: !Ref LambdaErrorThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref DeploymentTopicArn
+  TaskLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}/tasks'
+      RetentionInDays: !Ref LogRetentionDays
+  TaskTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: task_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: task_id
+          KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+  BackupHistoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.handlers.backup_history.lambda_handler
+      Runtime: python3.12
+      Role: !Ref HistoryReaderRoleArn
+      Environment:
+        Variables:
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+      Events:
+        ListBackupHistory:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskApi
+            Path: /backups/history
+            Method: get
+        GetBackupHistory:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskApi
+            Path: /backups/history/{job_id}
+            Method: get
+  TaskApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub '${AWS::StackName}-tasks'
+      StageName: v1
+  TaskFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.handlers.tasks.lambda_handler
+      Runtime: python3.12
+      Timeout: 30
+      MemorySize: 256
+      AutoPublishAlias: live
+      VersionDeletionPolicy: Retain
+      DeploymentPreference:
+        Type: Canary10Percent5Minutes
+        Role: !Ref CodeDeployRoleArn
+        Alarms:
+          - !Ref TaskErrorAlarm
+          - !Ref ApiErrorAlarm
+        TriggerConfigurations:
+          - TriggerName: TaskDeploymentEvents
+            TriggerEvents:
+              - DeploymentSuccess
+              - DeploymentFailure
+            TriggerTargetArn: !Ref DeploymentTopicArn
+          - TriggerName: TaskRollbackEvent
+            TriggerEvents: [DeploymentRollback]
+            TriggerTargetArn: !Ref DeploymentTopicArn
+      LoggingConfig:
+        LogGroup: !Ref TaskLogGroup
+      Role: !Ref LambdaExecutionRoleArn
+      Environment:
+        Variables:
+          TASK_TABLE_NAME: !Ref TaskTable
+      Events:
+        Create:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskApi
+            Path: /tasks
+            Method: post
+        List:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskApi
+            Path: /tasks
+            Method: get
+        Read:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskApi
+            Path: /tasks/{id}
+            Method: get
+        Update:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskApi
+            Path: /tasks/{id}
+            Method: put
+        Delete:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskApi
+            Path: /tasks/{id}
+            Method: delete
+        Health:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TaskApi
+            Path: /health
+            Method: get
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${TaskApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/v1'
+  TaskTableName:
+    Description: DynamoDB task table name
+    Value: !Ref TaskTable
+
+  CommitId:
+    Value: !Ref CommitId
+  ApplicationVersion:
+    Value: !Ref ApplicationVersion
+  BuildTimestamp:
+    Value: !Ref BuildTimestamp
+  LiveAliasArn:
+    Value: !Ref TaskFunctionAliaslive

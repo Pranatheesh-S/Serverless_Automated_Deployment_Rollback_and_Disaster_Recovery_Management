@@ -1,0 +1,350 @@
+{
+  "Comment": "Recovery workflow. Authorization and cutover integrations are intentionally blocked.",
+  "StartAt": "Receive",
+  "TimeoutSeconds": 7200,
+  "States": {
+    "Receive": {
+      "Type": "Task",
+      "Resource": "${ReceiveArn}",
+      "Next": "Authorize",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "NotifyFailure"
+        }
+      ],
+      "Parameters": {
+        "request_id.$": "$.request_id",
+        "recovery_point_arn.$": "$.recovery_point_arn",
+        "execution_id.$": "$$.Execution.Id"
+      }
+    },
+    "Authorize": {
+      "Type": "Task",
+      "Resource": "${AuthorizationArn}",
+      "Next": "AuthorizationDecision",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "NotifyFailure"
+        }
+      ],
+      "ResultPath": "$.authorization"
+    },
+    "AuthorizationDecision": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.authorization.authorized",
+          "BooleanEquals": true,
+          "Next": "Acquire"
+        }
+      ],
+      "Default": "NotifyBlocked"
+    },
+    "Acquire": {
+      "Type": "Task",
+      "Resource": "${AcquireArn}",
+      "Next": "Inspect",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "NotifyFailure"
+        }
+      ]
+    },
+    "Inspect": {
+      "Type": "Task",
+      "Resource": "${InspectArn}",
+      "Next": "StartRestore",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "NotifyFailure"
+        }
+      ]
+    },
+    "StartRestore": {
+      "Type": "Task",
+      "Resource": "${RestoreArn}",
+      "Next": "Poll",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "NotifyFailure"
+        }
+      ]
+    },
+    "Poll": {
+      "Type": "Task",
+      "Resource": "${PollArn}",
+      "Next": "RestoreDecision",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "NotifyFailure"
+        }
+      ]
+    },
+    "RestoreDecision": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.restore_status",
+          "StringEquals": "COMPLETED",
+          "Next": "ValidateTable"
+        }
+      ],
+      "Default": "WaitRestore"
+    },
+    "WaitRestore": {
+      "Type": "Wait",
+      "Seconds": 30,
+      "Next": "Poll"
+    },
+    "ValidateTable": {
+      "Type": "Task",
+      "Resource": "${ValidateArn}",
+      "Next": "TableDecision",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "NotifyFailure"
+        }
+      ]
+    },
+    "TableDecision": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.table_ready",
+          "BooleanEquals": true,
+          "Next": "GenerateReport"
+        }
+      ],
+      "Default": "WaitTable"
+    },
+    "WaitTable": {
+      "Type": "Wait",
+      "Seconds": 30,
+      "Next": "ValidateTable"
+    },
+    "GenerateReport": {
+      "Type": "Task",
+      "Resource": "${ReportArn}",
+      "Next": "RecordValidation",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "NotifyFailure"
+        }
+      ]
+    },
+    "RecordValidation": {
+      "Type": "Task",
+      "Resource": "${HistoryArn}",
+      "Next": "NotifyReview",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "NotifyFailure"
+        }
+      ],
+      "Parameters": {
+        "execution_id.$": "$$.Execution.Id",
+        "timestamp.$": "$$.State.EnteredTime",
+        "restored_table.$": "$.restored_table",
+        "restore_job_id.$": "$.restore_job_id",
+        "report.$": "$"
+      },
+      "ResultPath": "$.history_record"
+    },
+    "NotifyReview": {
+      "Type": "Task",
+      "Resource": "${SnsIntegrationArn}",
+      "Parameters": {
+        "TopicArn": "${NotificationTopicArn}",
+        "Message.$": "States.Format('Recovery {} requires manual review. No cutover performed.', $$.Execution.Id)"
+      },
+      "ResultPath": null,
+      "Next": "ReviewRequired"
+    },
+    "ReviewRequired": {
+      "Type": "Succeed"
+    },
+    "NotifyBlocked": {
+      "Type": "Task",
+      "Resource": "${SnsIntegrationArn}",
+      "Parameters": {
+        "TopicArn": "${NotificationTopicArn}",
+        "Message.$": "States.Format('Recovery {} blocked pending administrator authorization integration.', $$.Execution.Id)"
+      },
+      "ResultPath": null,
+      "Next": "AuthorizationRequired"
+    },
+    "AuthorizationRequired": {
+      "Type": "Fail",
+      "Error": "AuthorizationIntegrationRequired",
+      "Cause": "Administrator authorization is not integrated"
+    },
+    "NotifyFailure": {
+      "Type": "Task",
+      "Resource": "${SnsIntegrationArn}",
+      "Parameters": {
+        "TopicArn": "${NotificationTopicArn}",
+        "Message.$": "States.Format('Recovery {} failed. Review execution history.', $$.Execution.Id)"
+      },
+      "ResultPath": null,
+      "Next": "RecoveryFailed"
+    },
+    "RecoveryFailed": {
+      "Type": "Fail",
+      "Error": "RecoveryFailed",
+      "Cause": "Review execution history before retrying"
+    }
+  }
+}

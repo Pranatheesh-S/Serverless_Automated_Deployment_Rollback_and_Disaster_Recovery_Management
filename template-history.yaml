@@ -1,0 +1,112 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Operational event history storage and ingestion
+Parameters:
+  WriterRoleArn:
+    Type: String
+  ReaderRoleArn:
+    Type: String
+  DeploymentTopicArn:
+    Type: String
+    Description: Existing CodeDeploy notification topic
+  DeploymentApplication:
+    Type: String
+  DeploymentGroup:
+    Type: String
+  TableArn:
+    Type: String
+    Description: Application table ARN for backup events
+  RecoveryStateMachineArn:
+    Type: String
+  RetentionDays:
+    Type: Number
+    Default: 90
+    MinValue: 1
+    MaxValue: 365
+Resources:
+  HistoryTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: stream
+          AttributeType: S
+        - AttributeName: event_key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: stream
+          KeyType: HASH
+        - AttributeName: event_key
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+  HistoryIngest:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.handlers.history.ingest
+      Runtime: python3.12
+      Role: !Ref WriterRoleArn
+      Timeout: 30
+      Environment:
+        Variables:
+          HISTORY_TABLE_NAME: !Ref HistoryTable
+          HISTORY_RETENTION_DAYS: !Ref RetentionDays
+          DEPLOYMENT_GROUP: !Ref DeploymentGroup
+      Events:
+        Deployments:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source: [aws.codedeploy]
+              detail-type: [CodeDeploy Deployment State-change Notification]
+              detail:
+                application: [!Ref DeploymentApplication]
+                deploymentGroup: [!Ref DeploymentGroup]
+        Backups:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source: [aws.backup]
+              detail-type: [Copy Job State Change]
+              detail:
+                resourceArn: [!Ref TableArn]
+        Restores:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source: [aws.backup]
+              detail-type: [Restore Job State Change]
+              detail:
+                resourceType: [DynamoDB]
+        Recovery:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source: [aws.states]
+              detail-type: [Step Functions Execution Status Change]
+              detail:
+                stateMachineArn: [!Ref RecoveryStateMachineArn]
+        RollbackNotifications:
+          Type: SNS
+          Properties:
+            Topic: !Ref DeploymentTopicArn
+  HistoryQuery:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.handlers.history.query
+      Runtime: python3.12
+      Role: !Ref ReaderRoleArn
+      Timeout: 30
+      Environment:
+        Variables:
+          HISTORY_TABLE_NAME: !Ref HistoryTable
+Outputs:
+  HistoryTableName:
+    Value: !Ref HistoryTable
+  QueryFunctionArn:
+    Value: !GetAtt HistoryQuery.Arn

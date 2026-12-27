@@ -1,0 +1,11 @@
+.git
+frontend
+tests
+backend/tests
+**/__pycache__
+**/*.pyc
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.env*
+PROJECT_PROGRESS.md

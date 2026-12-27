@@ -1,0 +1,36 @@
+version: 0.2
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+      nodejs: 22
+    commands:
+      - python -m pip install --no-user -r requirements.txt
+      - python -m pip install --no-user aws-sam-cli
+      - npm --prefix frontend ci
+  build:
+    commands:
+      - mkdir -p reports
+      - python -m ruff check .
+      - python -m pytest --junitxml=reports/backend.xml
+      - python -m mypy
+      - npm --prefix frontend run lint
+      - npm --prefix frontend run test -- --reporter=junit --outputFile=../reports/frontend.xml
+      - npm --prefix frontend run build
+      - sam build
+      - sam package --template-file .aws-sam/build/template.yaml --s3-bucket "$PACKAGE_BUCKET" --output-template-file packaged.yaml
+      - python -m scripts.build_metadata
+reports:
+  backend-tests:
+    files:
+      - reports/backend.xml
+    file-format: JUNITXML
+  frontend-tests:
+    files:
+      - reports/frontend.xml
+    file-format: JUNITXML
+artifacts:
+  files:
+    - packaged.yaml
+    - deployment-metadata.json
+    - pipelines/deployment-dev.json

@@ -1,0 +1,26 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Internal read-only dashboard handler, without public API routing
+Parameters:
+  HistoryTableName:
+    Type: String
+  TaskTableName:
+    Type: String
+  ReaderRoleArn:
+    Type: String
+Resources:
+  DashboardReadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.handlers.dashboard_read.lambda_handler
+      Runtime: python3.12
+      Role: !Ref ReaderRoleArn
+      Timeout: 15
+      Environment:
+        Variables:
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+          TASK_TABLE_NAME: !Ref TaskTableName
+Outputs:
+  ReadFunctionArn:
+    Value: !GetAtt DashboardReadFunction.Arn

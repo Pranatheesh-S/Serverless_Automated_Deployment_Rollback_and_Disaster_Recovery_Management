@@ -1,0 +1,66 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Read-only backup verification workflow
+Parameters:
+  ApplicationTableArn:
+    Type: String
+  VerificationRoleArn:
+    Type: String
+  WorkflowRoleArn:
+    Type: String
+  MinimumRetentionDays:
+    Type: Number
+    Default: 7
+    MinValue: 1
+    MaxValue: 365
+Resources:
+  VerificationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.handlers.backup_verification.lambda_handler
+      Runtime: python3.12
+      Role: !Ref VerificationRoleArn
+      Timeout: 30
+      Environment:
+        Variables:
+          EXPECTED_TABLE_ARN: !Ref ApplicationTableArn
+          MIN_RETENTION_DAYS: !Ref MinimumRetentionDays
+  VerificationWorkflow:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      RoleArn: !Ref WorkflowRoleArn
+      StateMachineType: STANDARD
+      DefinitionString: !Sub |
+        {
+          "StartAt": "InspectBackup",
+          "States": {
+            "InspectBackup": {
+              "Type": "Task",
+              "Resource": "${VerificationFunction.Arn}",
+              "Next": "CheckOperationalResult"
+            },
+            "CheckOperationalResult": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.operational_status",
+                  "StringEquals": "PASS",
+                  "Next": "ReviewRequired"
+                }
+              ],
+              "Default": "VerificationFailed"
+            },
+            "ReviewRequired": {
+              "Type": "Succeed"
+            },
+            "VerificationFailed": {
+              "Type": "Fail",
+              "Error": "BackupVerificationFailed",
+              "Cause": "Operational checks did not pass"
+            }
+          }
+        }
+Outputs:
+  VerificationWorkflowArn:
+    Value: !Ref VerificationWorkflow

@@ -1,0 +1,109 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Managed DynamoDB backups and operational notifications
+Parameters:
+  ApplicationTableArn:
+    Type: String
+  BackupServiceRoleArn:
+    Type: String
+    Description: Existing AWS Backup service role
+  HistoryWriterRoleArn:
+    Type: String
+    Description: Existing execution role for history ingestion
+  HistoryTableName:
+    Type: String
+  NotificationTopicArn:
+    Type: String
+    Description: Existing SNS topic for administrator notifications
+  BackupSchedule:
+    Type: String
+    Default: cron(0 2 * * ? *)
+  RetentionDays:
+    Type: Number
+    Default: 35
+    MinValue: 1
+    MaxValue: 365
+  HistoryRetentionDays:
+    Type: Number
+    Default: 90
+    MinValue: 1
+    MaxValue: 365
+  RecoveryVaultArn:
+    Type: String
+    Default: ''
+    Description: Optional existing destination vault ARN for cross-Region copies
+Conditions:
+  CopyEnabled: !Not [!Equals [!Ref RecoveryVaultArn, '']]
+Resources:
+  TaskBackupVault:
+    Type: AWS::Backup::BackupVault
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BackupVaultName: !Sub '${AWS::StackName}-tasks'
+  TaskBackupPlan:
+    Type: AWS::Backup::BackupPlan
+    Properties:
+      BackupPlan:
+        BackupPlanName: !Sub '${AWS::StackName}-tasks'
+        BackupPlanRule:
+          - RuleName: ScheduledTasks
+            TargetBackupVault: !Ref TaskBackupVault
+            ScheduleExpression: !Ref BackupSchedule
+            Lifecycle:
+              DeleteAfterDays: !Ref RetentionDays
+            CopyActions: !If
+              - CopyEnabled
+              - - DestinationBackupVaultArn: !Ref RecoveryVaultArn
+                  Lifecycle:
+                    DeleteAfterDays: !Ref RetentionDays
+              - !Ref AWS::NoValue
+  TaskBackupSelection:
+    Type: AWS::Backup::BackupSelection
+    Properties:
+      BackupPlanId: !Ref TaskBackupPlan
+      BackupSelection:
+        SelectionName: !Sub '${AWS::StackName}-tasks'
+        IamRoleArn: !Ref BackupServiceRoleArn
+        Resources:
+          - !Ref ApplicationTableArn
+  BackupNotifications:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source: [aws.backup]
+        detail-type: [Backup Job State Change]
+        detail:
+          resourceArn: [!Ref ApplicationTableArn]
+          state: [COMPLETED, FAILED, EXPIRED, ABORTED]
+      Targets:
+        - Id: AdministratorTopic
+          Arn: !Ref NotificationTopicArn
+  BackupHistoryWriter:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.handlers.history.ingest
+      Runtime: python3.12
+      Role: !Ref HistoryWriterRoleArn
+      Timeout: 30
+      Environment:
+        Variables:
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+          HISTORY_RETENTION_DAYS: !Ref HistoryRetentionDays
+      Events:
+        BackupEvents:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source: [aws.backup]
+              detail-type: [Backup Job State Change, Copy Job State Change]
+              detail:
+                resourceArn: [!Ref ApplicationTableArn]
+Outputs:
+  BackupVaultName:
+    Value: !Ref TaskBackupVault
+  BackupPlanId:
+    Value: !Ref TaskBackupPlan
+  BackupSelectionId:
+    Value: !Ref TaskBackupSelection

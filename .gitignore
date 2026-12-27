@@ -1,0 +1,44 @@
+# Local progress tracker
+/PROJECT_PROGRESS.md
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+.aws/
+*.pem
+*.key
+*.p12
+
+# Python artifacts and environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+venv/
+virtualenv/
+.venv/
+env/
+
+# Node and build output
+node_modules/
+dist/
+build/
+coverage/
+
+# SAM and local tooling
+.aws-sam/
+samconfig.toml
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+# Local delivery outputs
+/reports/
+/packaged.yaml
+/deployment-metadata.json
+/template-rollback-*.generated.yaml

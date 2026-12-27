@@ -1,0 +1,207 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Controlled recovery workflow scaffold with fail-closed authorization
+Parameters:
+  ExpectedTableArn:
+    Type: String
+  BackupVaultName:
+    Type: String
+  RestoreRoleArn:
+    Type: String
+  StepExecutionRoleArn:
+    Type: String
+  WorkflowRoleArn:
+    Type: String
+  HistoryTableName:
+    Type: String
+  NotificationTopicArn:
+    Type: String
+  WorkflowLogGroupArn:
+    Type: String
+Resources:
+  RequestTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: request_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: request_id
+          KeyType: HASH
+  RecoveryFailureEvents:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source: [aws.states]
+        detail-type: [Step Functions Execution Status Change]
+        detail:
+          stateMachineArn: [!Ref RecoveryWorkflow]
+          status: [FAILED, TIMED_OUT, ABORTED]
+      Targets:
+        - Id: Notify
+          Arn: !Ref NotificationTopicArn
+  ReceiveFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.recovery_steps.receive
+      Runtime: python3.12
+      Role: !Ref StepExecutionRoleArn
+      Timeout: 30
+      Environment:
+        Variables:
+          EXPECTED_TABLE_ARN: !Ref ExpectedTableArn
+          BACKUP_VAULT_NAME: !Ref BackupVaultName
+          RESTORE_ROLE_ARN: !Ref RestoreRoleArn
+          REQUEST_TABLE: !Ref RequestTable
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+  AuthorizationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.recovery_steps.authorization_pending
+      Runtime: python3.12
+      Role: !Ref StepExecutionRoleArn
+      Timeout: 30
+      Environment:
+        Variables:
+          EXPECTED_TABLE_ARN: !Ref ExpectedTableArn
+          BACKUP_VAULT_NAME: !Ref BackupVaultName
+          RESTORE_ROLE_ARN: !Ref RestoreRoleArn
+          REQUEST_TABLE: !Ref RequestTable
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+  AcquireFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.recovery_steps.acquire
+      Runtime: python3.12
+      Role: !Ref StepExecutionRoleArn
+      Timeout: 30
+      Environment:
+        Variables:
+          EXPECTED_TABLE_ARN: !Ref ExpectedTableArn
+          BACKUP_VAULT_NAME: !Ref BackupVaultName
+          RESTORE_ROLE_ARN: !Ref RestoreRoleArn
+          REQUEST_TABLE: !Ref RequestTable
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+  InspectFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.recovery_steps.inspect_point
+      Runtime: python3.12
+      Role: !Ref StepExecutionRoleArn
+      Timeout: 30
+      Environment:
+        Variables:
+          EXPECTED_TABLE_ARN: !Ref ExpectedTableArn
+          BACKUP_VAULT_NAME: !Ref BackupVaultName
+          RESTORE_ROLE_ARN: !Ref RestoreRoleArn
+          REQUEST_TABLE: !Ref RequestTable
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+  RestoreFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.recovery_steps.start_restore
+      Runtime: python3.12
+      Role: !Ref StepExecutionRoleArn
+      Timeout: 30
+      Environment:
+        Variables:
+          EXPECTED_TABLE_ARN: !Ref ExpectedTableArn
+          BACKUP_VAULT_NAME: !Ref BackupVaultName
+          RESTORE_ROLE_ARN: !Ref RestoreRoleArn
+          REQUEST_TABLE: !Ref RequestTable
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+  PollFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.recovery_steps.poll_restore
+      Runtime: python3.12
+      Role: !Ref StepExecutionRoleArn
+      Timeout: 30
+      Environment:
+        Variables:
+          EXPECTED_TABLE_ARN: !Ref ExpectedTableArn
+          BACKUP_VAULT_NAME: !Ref BackupVaultName
+          RESTORE_ROLE_ARN: !Ref RestoreRoleArn
+          REQUEST_TABLE: !Ref RequestTable
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+  ValidateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.recovery_steps.validate_table
+      Runtime: python3.12
+      Role: !Ref StepExecutionRoleArn
+      Timeout: 30
+      Environment:
+        Variables:
+          EXPECTED_TABLE_ARN: !Ref ExpectedTableArn
+          BACKUP_VAULT_NAME: !Ref BackupVaultName
+          RESTORE_ROLE_ARN: !Ref RestoreRoleArn
+          REQUEST_TABLE: !Ref RequestTable
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+  ReportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.recovery_steps.report
+      Runtime: python3.12
+      Role: !Ref StepExecutionRoleArn
+      Timeout: 30
+      Environment:
+        Variables:
+          EXPECTED_TABLE_ARN: !Ref ExpectedTableArn
+          BACKUP_VAULT_NAME: !Ref BackupVaultName
+          RESTORE_ROLE_ARN: !Ref RestoreRoleArn
+          REQUEST_TABLE: !Ref RequestTable
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+  HistoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: backend.recovery_steps.record_history
+      Runtime: python3.12
+      Role: !Ref StepExecutionRoleArn
+      Timeout: 30
+      Environment:
+        Variables:
+          EXPECTED_TABLE_ARN: !Ref ExpectedTableArn
+          BACKUP_VAULT_NAME: !Ref BackupVaultName
+          RESTORE_ROLE_ARN: !Ref RestoreRoleArn
+          REQUEST_TABLE: !Ref RequestTable
+          HISTORY_TABLE_NAME: !Ref HistoryTableName
+  RecoveryWorkflow:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Type: STANDARD
+      Role: !Ref WorkflowRoleArn
+      DefinitionUri: workflows/recovery.asl.json
+      DefinitionSubstitutions:
+        ReceiveArn: !GetAtt ReceiveFunction.Arn
+        AuthorizationArn: !GetAtt AuthorizationFunction.Arn
+        AcquireArn: !GetAtt AcquireFunction.Arn
+        InspectArn: !GetAtt InspectFunction.Arn
+        RestoreArn: !GetAtt RestoreFunction.Arn
+        PollArn: !GetAtt PollFunction.Arn
+        ValidateArn: !GetAtt ValidateFunction.Arn
+        ReportArn: !GetAtt ReportFunction.Arn
+        HistoryArn: !GetAtt HistoryFunction.Arn
+        SnsIntegrationArn: !Sub 'arn:${AWS::Partition}:states:::sns:publish'
+        NotificationTopicArn: !Ref NotificationTopicArn
+      Logging:
+        Level: ALL
+        IncludeExecutionData: false
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !Ref WorkflowLogGroupArn
+Outputs:
+  WorkflowArn:
+    Value: !Ref RecoveryWorkflow

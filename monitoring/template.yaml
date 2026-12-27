@@ -1,0 +1,197 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Operational monitoring for the task application and recovery workflows
+Parameters:
+  FunctionName:
+    Type: String
+    Description: Lambda function name
+  ApiName:
+    Type: String
+    Description: REST API display name
+  ApiStage:
+    Type: String
+    Description: REST API stage
+  TableName:
+    Type: String
+    Description: DynamoDB table name
+  TableArn:
+    Type: String
+    Description: DynamoDB table ARN for backup events
+  DeploymentApplication:
+    Type: String
+    Description: CodeDeploy application name
+  DeploymentGroup:
+    Type: String
+    Description: CodeDeploy deployment group name
+  RecoveryStateMachineArn:
+    Type: String
+    Description: Recovery state machine ARN
+  NotificationTopicArn:
+    Type: String
+    Description: Existing SNS notification topic ARN
+  DurationMs:
+    Type: Number
+    Default: 2500
+    MinValue: 1
+    Description: Lambda duration threshold in milliseconds
+  ThrottleCount:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    Description: Lambda and DynamoDB throttle count
+  ClientErrorCount:
+    Type: Number
+    Default: 20
+    MinValue: 1
+    Description: API 4xx count per minute
+  TaskLogGroupName:
+    Type: String
+    Description: Lambda application log group name
+Resources:
+  DurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref FunctionName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: !Ref DurationMs
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref NotificationTopicArn
+  LambdaThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref FunctionName
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: !Ref ThrottleCount
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref NotificationTopicArn
+  ApiClientErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/ApiGateway
+      MetricName: 4XXError
+      Dimensions:
+        - Name: ApiName
+          Value: !Ref ApiName
+        - Name: Stage
+          Value: !Ref ApiStage
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: !Ref ClientErrorCount
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref NotificationTopicArn
+  ReadThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/DynamoDB
+      MetricName: ReadThrottleEvents
+      Dimensions:
+        - Name: TableName
+          Value: !Ref TableName
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: !Ref ThrottleCount
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref NotificationTopicArn
+  WriteThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/DynamoDB
+      MetricName: WriteThrottleEvents
+      Dimensions:
+        - Name: TableName
+          Value: !Ref TableName
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: !Ref ThrottleCount
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref NotificationTopicArn
+  DeploymentEvents:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source: [aws.codedeploy]
+        detail-type: [CodeDeploy Deployment State-change Notification]
+        detail:
+          application:
+            - !Ref DeploymentApplication
+          deploymentGroup:
+            - !Ref DeploymentGroup
+      Targets:
+        - Id: Notify
+          Arn: !Ref NotificationTopicArn
+  BackupFailures:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source: [aws.backup]
+        detail-type: [Backup Job State Change, Copy Job State Change]
+        detail:
+          resourceArn:
+            - !Ref TableArn
+          state: [FAILED, EXPIRED, ABORTED]
+      Targets:
+        - Id: Notify
+          Arn: !Ref NotificationTopicArn
+  RestoreFailures:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source: [aws.backup]
+        detail-type: [Restore Job State Change]
+        detail:
+          resourceType: [DynamoDB]
+          status: [FAILED]
+      Targets:
+        - Id: Notify
+          Arn: !Ref NotificationTopicArn
+  RecoveryFailures:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source: [aws.states]
+        detail-type: [Step Functions Execution Status Change]
+        detail:
+          stateMachineArn:
+            - !Ref RecoveryStateMachineArn
+          status: [FAILED, TIMED_OUT, ABORTED]
+      Targets:
+        - Id: Notify
+          Arn: !Ref NotificationTopicArn
+  OperationsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub '${AWS::StackName}-operations'
+      DashboardBody: !Sub |
+        {"widgets":[{"type":"metric","x":0,"y":0,"width":24,"height":6,"properties":{"title":"Lambda","region":"${AWS::Region}","period":60,"stat":"Sum","metrics":[["AWS/Lambda","Errors","FunctionName","${FunctionName}"],["AWS/Lambda","Duration","FunctionName","${FunctionName}",{"stat":"Maximum","yAxis":"right"}],["AWS/Lambda","Throttles","FunctionName","${FunctionName}"]]}},{"type":"metric","x":0,"y":6,"width":24,"height":6,"properties":{"title":"API Gateway","region":"${AWS::Region}","period":60,"stat":"Sum","metrics":[["AWS/ApiGateway","4XXError","ApiName","${ApiName}","Stage","${ApiStage}"],["AWS/ApiGateway","5XXError","ApiName","${ApiName}","Stage","${ApiStage}"]]}},{"type":"metric","x":0,"y":12,"width":24,"height":6,"properties":{"title":"DynamoDB","region":"${AWS::Region}","period":60,"stat":"Sum","metrics":[["AWS/DynamoDB","ReadThrottleEvents","TableName","${TableName}"],["AWS/DynamoDB","WriteThrottleEvents","TableName","${TableName}"]]}},{"type":"log","x":0,"y":18,"width":24,"height":6,"properties":{"title":"Recent task logs","region":"${AWS::Region}","view":"table","query":"SOURCE '${TaskLogGroupName}' | fields @timestamp, @message | sort @timestamp desc | limit 20"}}]}
+Outputs:
+  DashboardName:
+    Value: !Ref OperationsDashboard

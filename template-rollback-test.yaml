@@ -1,0 +1,56 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Isolated rollback simulation with no public API
+Parameters:
+  LambdaExecutionRoleArn:
+    Type: String
+  CodeDeployRoleArn:
+    Type: String
+  DeploymentTopicArn:
+    Type: String
+Resources:
+  TestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: simulation/
+      Handler: handler.lambda_handler
+      Runtime: python3.12
+      Role: !Ref LambdaExecutionRoleArn
+      AutoPublishAlias: live
+      AutoPublishCodeSha256: 8ba8496a2525ae171ffd104d632dede6ef418d9b95962a9d88e2fcdbc8d48d24
+      VersionDeletionPolicy: Retain
+      Environment:
+        Variables:
+          ENVIRONMENT: rollback-test
+          TEST_STACK: !Ref AWS::StackName
+          FAILURE_SIMULATION_ENABLED: !If [FailureRevision, 'true', 'false']
+      DeploymentPreference:
+        Type: Canary10Percent5Minutes
+        Role: !Ref CodeDeployRoleArn
+        Alarms:
+          - !Ref TestErrorAlarm
+        TriggerConfigurations:
+          - TriggerName: RollbackTestEvents
+            TriggerEvents: [DeploymentFailure, DeploymentRollback, DeploymentSuccess]
+            TriggerTargetArn: !Ref DeploymentTopicArn
+  TestErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: RollbackSimulation
+      MetricName: UnhealthyResponse
+      Dimensions:
+        - Name: StackName
+          Value: !Ref AWS::StackName
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref DeploymentTopicArn
+Conditions:
+  FailureRevision: !Equals [baseline, failure]
+Outputs:
+  TestAliasArn:
+    Value: !Ref TestFunctionAliaslive
