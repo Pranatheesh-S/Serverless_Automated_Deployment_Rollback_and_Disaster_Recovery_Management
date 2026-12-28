@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { BrandMark, Icon } from './components/Icon'
 import { config } from './config'
+import { clearTokens, exchangeCodeForTokens, getStoredTokens, isCognitoConfigured, logoutUrl, startLogin } from './services/auth'
 import { dashboardApi } from './services/dashboardApi'
 import type { Activity, DashboardSnapshot, HistoryPage, HistoryPageId, PageId } from './types/dashboard'
 import './styles.css'
@@ -202,11 +203,38 @@ export default function App() {
   const [page, setPage] = useState<PageId>(readPage)
   const [menu, setMenu] = useState(false)
   const [revision, setRevision] = useState(0)
+  const cognitoEnabled = isCognitoConfigured(config)
+  const [authed, setAuthed] = useState<boolean>(() => !cognitoEnabled || Boolean(getStoredTokens()))
+  const [authError, setAuthError] = useState<string | null>(null)
+  useEffect(() => {
+    if (!cognitoEnabled) return
+    const params = new URLSearchParams(window.location.search)
+    const code = params.get('code')
+    if (!code) return
+    window.history.replaceState({}, document.title, window.location.pathname + window.location.hash)
+    exchangeCodeForTokens(config, code)
+      .then(() => { setAuthed(true); setAuthError(null) })
+      .catch(() => setAuthError('Sign-in could not be completed. Please try again.'))
+  }, [cognitoEnabled])
   useEffect(() => {
     const onHash = () => setPage(readPage())
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
+  if (cognitoEnabled && !authed) {
+    return <main className="login-page"><section className="login-card">
+      <div className="login-brand"><BrandMark/><div><strong>Resilience</strong><span>Operations console</span></div></div>
+      <h1>Sign in to continue</h1>
+      <p>Authenticate with Amazon Cognito to view deployment, backup, and recovery history.</p>
+      {authError && <p role="alert">{authError}</p>}
+      <button className="primary-button" onClick={() => void startLogin(config)}>Sign in with Cognito</button>
+    </section></main>
+  }
+  function handleSignOut() {
+    clearTokens()
+    setAuthed(false)
+    if (cognitoEnabled) window.location.assign(logoutUrl(config))
+  }
   function navigate(id: PageId) { setPage(id); window.location.hash = id }
   const title = pages.find(p => p.id === page)?.label || 'Overview'
   return <div className="app-shell">
@@ -217,7 +245,8 @@ export default function App() {
     <div className="workspace"><header className="topbar">
       <button className="icon-button mobile-menu" onClick={() => setMenu(v => !v)} aria-label="Toggle navigation" aria-expanded={menu}><Icon name="menu"/></button>
       <div className="breadcrumb"><span>Console</span><Icon name="chevron" size={14}/><strong>{title}</strong></div>
-      <div className="top-actions"><span className="demo-pill"><span/> Read-only API</span></div>
+      <div className="top-actions"><span className="demo-pill"><span/> Read-only API</span>
+        {cognitoEnabled && <button className="outline-button" onClick={handleSignOut}><Icon name="logout" size={16}/> Sign out</button>}</div>
     </header>
     <main className="content"><div className="page-heading"><div><div className="eyebrow">CLOUD OPERATIONS</div>
       <h1>{page === 'overview' ? 'Operations overview' : title}</h1>

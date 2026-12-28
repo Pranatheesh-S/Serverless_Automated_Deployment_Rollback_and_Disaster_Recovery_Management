@@ -23,6 +23,12 @@ Parameters:
     Default: 90
     MinValue: 1
     MaxValue: 365
+  KmsKeyArn:
+    Type: String
+    Default: ''
+    Description: Optional customer-managed KMS key ARN for HistoryTable encryption
+Conditions:
+  HasKmsKey: !Not [!Equals [!Ref KmsKeyArn, '']]
 Resources:
   HistoryTable:
     Type: AWS::DynamoDB::Table
@@ -43,6 +49,12 @@ Resources:
       TimeToLiveSpecification:
         AttributeName: expires_at
         Enabled: true
+      SSESpecification: !If
+        - HasKmsKey
+        - SSEEnabled: true
+          SSEType: KMS
+          KMSMasterKeyId: !Ref KmsKeyArn
+        - !Ref AWS::NoValue
   HistoryIngest:
     Type: AWS::Serverless::Function
     Properties:

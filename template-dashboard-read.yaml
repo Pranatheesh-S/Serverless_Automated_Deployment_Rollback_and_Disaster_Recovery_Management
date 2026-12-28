@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Internal read-only dashboard handler, without public API routing
+Description: Read-only dashboard API Gateway and Lambda handler
 Parameters:
   HistoryTableName:
     Type: String
@@ -8,7 +8,24 @@ Parameters:
     Type: String
   ReaderRoleArn:
     Type: String
+  UserPoolArn:
+    Type: String
+    Description: Cognito User Pool ARN for API Gateway authorization
 Resources:
+  DashboardApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub '${AWS::StackName}-dashboard'
+      StageName: v1
+      Cors:
+        AllowMethods: "'GET,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: "'*'"
+      Auth:
+        DefaultAuthorizer: CognitoAuth
+        Authorizers:
+          CognitoAuth:
+            UserPoolArn: !Ref UserPoolArn
   DashboardReadFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -21,6 +38,51 @@ Resources:
         Variables:
           HISTORY_TABLE_NAME: !Ref HistoryTableName
           TASK_TABLE_NAME: !Ref TaskTableName
+      Events:
+        Health:
+          Type: Api
+          Properties:
+            RestApiId: !Ref DashboardApi
+            Path: /dashboard/health
+            Method: get
+        Deployments:
+          Type: Api
+          Properties:
+            RestApiId: !Ref DashboardApi
+            Path: /dashboard/deployments
+            Method: get
+        Rollbacks:
+          Type: Api
+          Properties:
+            RestApiId: !Ref DashboardApi
+            Path: /dashboard/rollbacks
+            Method: get
+        Backups:
+          Type: Api
+          Properties:
+            RestApiId: !Ref DashboardApi
+            Path: /dashboard/backups
+            Method: get
+        Recoveries:
+          Type: Api
+          Properties:
+            RestApiId: !Ref DashboardApi
+            Path: /dashboard/recoveries
+            Method: get
+        Reports:
+          Type: Api
+          Properties:
+            RestApiId: !Ref DashboardApi
+            Path: /dashboard/reports
+            Method: get
+        Audit:
+          Type: Api
+          Properties:
+            RestApiId: !Ref DashboardApi
+            Path: /dashboard/audit
+            Method: get
 Outputs:
   ReadFunctionArn:
     Value: !GetAtt DashboardReadFunction.Arn
+  DashboardApiUrl:
+    Value: !Sub 'https://${DashboardApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/v1'

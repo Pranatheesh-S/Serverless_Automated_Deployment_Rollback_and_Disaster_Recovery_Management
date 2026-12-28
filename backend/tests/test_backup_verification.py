@@ -91,3 +91,19 @@ def test_handler_inspects_recovery_point() -> None:
     )
     # The fixture's retention date is fixed, so only assert the lookup and policy fields.
     assert report["restore_tested"] is False
+
+
+def test_kms_encryption_policy_evaluation() -> None:
+    job, point = fixtures()
+    kms_arn = "arn:aws:kms:ap-south-1:123456789012:key/test-key"
+    point["EncryptionKeyArn"] = kms_arn
+    passed = evaluate(job, point, RESOURCE, 7, NOW, expected_kms_key_arn=kms_arn)
+    assert passed["encryption_policy"] == "PASS"
+    assert passed["policy_status"] == "PASS"
+    assert passed["checks"]["encryption_key_matches"] is True
+
+    point["EncryptionKeyArn"] = "arn:aws:kms:ap-south-1:123456789012:key/other-key"
+    failed = evaluate(job, point, RESOURCE, 7, NOW, expected_kms_key_arn=kms_arn)
+    assert failed["encryption_policy"] == "FAIL"
+    assert failed["policy_status"] == "FAIL"
+    assert failed["checks"]["encryption_key_matches"] is False

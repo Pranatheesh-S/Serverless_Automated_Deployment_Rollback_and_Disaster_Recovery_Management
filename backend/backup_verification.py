@@ -22,6 +22,7 @@ def evaluate(
     expected_resource: str,
     minimum_retention_days: int,
     now: datetime,
+    expected_kms_key_arn: str | None = None,
 ) -> dict[str, Any]:
     if not expected_resource or minimum_retention_days < 1 or now.tzinfo is None:
         raise ValueError("Invalid verification policy")
@@ -42,10 +43,18 @@ def evaluate(
         and (delete_at - now).total_seconds() >= minimum_retention_days * 86400,
     }
     operational_pass = all(checks.values())
+    if expected_kms_key_arn:
+        kms_ok = point.get("EncryptionKeyArn") == expected_kms_key_arn
+        checks["encryption_key_matches"] = kms_ok
+        encryption_policy = "PASS" if kms_ok else "FAIL"
+        policy_status = "PASS" if (operational_pass and kms_ok) else "FAIL"
+    else:
+        encryption_policy = "NOT_EVALUATED"
+        policy_status = "INCOMPLETE"
     return {
         "operational_status": "PASS" if operational_pass else "FAIL",
-        "policy_status": "INCOMPLETE",
-        "encryption_policy": "NOT_EVALUATED",
+        "policy_status": policy_status,
+        "encryption_policy": encryption_policy,
         "checks": checks,
         "restore_tested": False,
     }

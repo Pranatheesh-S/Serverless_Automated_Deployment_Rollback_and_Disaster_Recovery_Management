@@ -1,4 +1,5 @@
 import { config } from '../config'
+import { getStoredTokens } from './auth'
 import type { Activity, DashboardSnapshot, Health, HistoryPage, HistoryPageId, Tone } from '../types/dashboard'
 
 const eventTypes: Record<string, Activity['type']> = {
@@ -50,11 +51,18 @@ export function parseHistory(value: unknown, page: HistoryPageId): HistoryPage {
   return { items, nextCursor: data.next_cursor as string | null }
 }
 
-export function createDashboardApi(baseUrl: string, fetcher: typeof fetch = fetch) {
+export function createDashboardApi(
+  baseUrl: string,
+  fetcher: typeof fetch = fetch,
+  getToken: () => string | null = () => getStoredTokens()?.idToken ?? null,
+) {
   const base = baseUrl.replace(/\/+$/, '')
   async function get(path: string, signal?: AbortSignal, allowDegraded = false): Promise<unknown> {
+    const token = getToken()
+    const headers: Record<string, string> = { Accept: 'application/json' }
+    if (token) headers.Authorization = `Bearer ${token}`
     const response = await fetcher(base + '/dashboard/' + path, {
-      method: 'GET', headers: { Accept: 'application/json' }, signal,
+      method: 'GET', headers, signal,
     })
     if (!response.ok && !(allowDegraded && response.status === 503)) {
       throw new Error('Dashboard request failed (' + response.status + ').')

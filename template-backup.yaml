@@ -32,8 +32,13 @@ Parameters:
     Type: String
     Default: ''
     Description: Optional existing destination vault ARN for cross-Region copies
+  KmsKeyArn:
+    Type: String
+    Default: ''
+    Description: Optional customer-managed KMS key ARN for TaskBackupVault
 Conditions:
   CopyEnabled: !Not [!Equals [!Ref RecoveryVaultArn, '']]
+  HasKmsKey: !Not [!Equals [!Ref KmsKeyArn, '']]
 Resources:
   TaskBackupVault:
     Type: AWS::Backup::BackupVault
@@ -41,6 +46,7 @@ Resources:
     UpdateReplacePolicy: Retain
     Properties:
       BackupVaultName: !Sub '${AWS::StackName}-tasks'
+      EncryptionKeyArn: !If [HasKmsKey, !Ref KmsKeyArn, !Ref 'AWS::NoValue']
   TaskBackupPlan:
     Type: AWS::Backup::BackupPlan
     Properties:

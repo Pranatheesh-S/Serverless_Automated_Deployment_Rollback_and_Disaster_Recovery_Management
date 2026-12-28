@@ -18,6 +18,12 @@ Parameters:
     Type: String
   WorkflowLogGroupArn:
     Type: String
+  KmsKeyArn:
+    Type: String
+    Default: ''
+    Description: Optional customer-managed KMS key ARN for RequestTable encryption
+Conditions:
+  HasKmsKey: !Not [!Equals [!Ref KmsKeyArn, '']]
 Resources:
   RequestTable:
     Type: AWS::DynamoDB::Table
@@ -31,6 +37,12 @@ Resources:
       KeySchema:
         - AttributeName: request_id
           KeyType: HASH
+      SSESpecification: !If
+        - HasKmsKey
+        - SSEEnabled: true
+          SSEType: KMS
+          KMSMasterKeyId: !Ref KmsKeyArn
+        - !Ref AWS::NoValue
   RecoveryFailureEvents:
     Type: AWS::Events::Rule
     Properties:

@@ -10,7 +10,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def load_template() -> dict[str, Any]:
     loader: Any = type("TemplateLoader", (yaml.SafeLoader,), {})
-    loader.add_multi_constructor("!", lambda instance, tag, node: instance.construct_scalar(node))
+
+    def construct(instance: Any, tag: str, node: Any) -> Any:
+        if isinstance(node, yaml.SequenceNode):
+            return instance.construct_sequence(node, deep=True)
+        return instance.construct_scalar(node)
+
+    loader.add_multi_constructor("!", construct)
     with (ROOT / "template.yaml").open(encoding="utf-8") as template:
         return yaml.load(template, Loader=loader)  # type: ignore[no-any-return]
 

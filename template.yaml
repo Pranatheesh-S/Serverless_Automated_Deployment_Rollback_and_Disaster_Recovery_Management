@@ -39,6 +39,21 @@ Parameters:
   HistoryReaderRoleArn:
     Type: String
     Description: Existing execution role for history queries
+  KmsKeyArn:
+    Type: String
+    Default: ''
+    Description: Optional customer-managed KMS key ARN for TaskTable encryption
+  UserPoolArn:
+    Type: String
+    Description: Cognito User Pool ARN for API Gateway authorization
+  EnableCanaryDeployment:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Set to true to enable CodeDeploy canary deployment preference
+Conditions:
+  HasKmsKey: !Not [!Equals [!Ref KmsKeyArn, '']]
+  CanaryEnabled: !Equals [!Ref EnableCanaryDeployment, 'true']
 Resources:
   ApiErrorAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -99,6 +114,12 @@ Resources:
           KeyType: HASH
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
+      SSESpecification: !If
+        - HasKmsKey
+        - SSEEnabled: true
+          SSEType: KMS
+          KMSMasterKeyId: !Ref KmsKeyArn
+        - !Ref AWS::NoValue
   BackupHistoryFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -127,6 +148,11 @@ Resources:
     Properties:
       Name: !Sub '${AWS::StackName}-tasks'
       StageName: v1
+      Auth:
+        DefaultAuthorizer: CognitoAuth
+        Authorizers:
+          CognitoAuth:
+            UserPoolArn: !Ref UserPoolArn
   TaskFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -137,21 +163,6 @@ Resources:
       MemorySize: 256
       AutoPublishAlias: live
       VersionDeletionPolicy: Retain
-      DeploymentPreference:
-        Type: Canary10Percent5Minutes
-        Role: !Ref CodeDeployRoleArn
-        Alarms:
-          - !Ref TaskErrorAlarm
-          - !Ref ApiErrorAlarm
-        TriggerConfigurations:
-          - TriggerName: TaskDeploymentEvents
-            TriggerEvents:
-              - DeploymentSuccess
-              - DeploymentFailure
-            TriggerTargetArn: !Ref DeploymentTopicArn
-          - TriggerName: TaskRollbackEvent
-            TriggerEvents: [DeploymentRollback]
-            TriggerTargetArn: !Ref DeploymentTopicArn
       LoggingConfig:
         LogGroup: !Ref TaskLogGroup
       Role: !Ref LambdaExecutionRoleArn

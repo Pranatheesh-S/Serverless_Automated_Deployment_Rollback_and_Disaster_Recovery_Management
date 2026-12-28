@@ -20,6 +20,7 @@ def backup_client() -> Any:
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     job_id = str(UUID(event["backup_job_id"]))
     expected = os.environ["EXPECTED_TABLE_ARN"]
+    expected_kms = os.environ.get("EXPECTED_KMS_KEY_ARN") or None
     minimum = int(os.environ.get("MIN_RETENTION_DAYS", "1"))
     client = backup_client()
     try:
@@ -54,4 +55,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "reason": "BACKUP_LOOKUP_FAILED",
             "restore_tested": False,
         }
-    return {"backup_job_id": job_id, **evaluate(job, point, expected, minimum, datetime.now(UTC))}
+    return {
+        "backup_job_id": job_id,
+        **evaluate(job, point, expected, minimum, datetime.now(UTC), expected_kms),
+    }
