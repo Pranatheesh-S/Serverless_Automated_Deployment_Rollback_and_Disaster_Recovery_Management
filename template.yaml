@@ -163,6 +163,19 @@ Resources:
       MemorySize: 256
       AutoPublishAlias: live
       VersionDeletionPolicy: Retain
+      DeploymentPreference:
+        Type: Canary10Percent5Minutes
+        Role: !Ref CodeDeployRoleArn
+        Alarms:
+          - !Ref TaskErrorAlarm
+          - !Ref ApiErrorAlarm
+        TriggerConfigurations:
+          - TriggerName: TaskDeploymentEvents
+            TriggerEvents:
+              - DeploymentSuccess
+              - DeploymentFailure
+              - DeploymentRollback
+            TriggerTargetArn: !Ref DeploymentTopicArn
       LoggingConfig:
         LogGroup: !Ref TaskLogGroup
       Role: !Ref LambdaExecutionRoleArn

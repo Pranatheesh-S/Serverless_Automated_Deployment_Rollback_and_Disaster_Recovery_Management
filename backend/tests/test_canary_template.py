@@ -41,6 +41,6 @@ def test_alarm_and_notifications() -> None:
     triggers = resources["TaskFunction"]["Properties"]["DeploymentPreference"][
         "TriggerConfigurations"
     ]
-    rollback = next(t for t in triggers if t["TriggerName"] == "TaskRollbackEvent")
-    assert "DeploymentRollback" in rollback["TriggerEvents"]
-    assert rollback["TriggerTargetArn"] == "DeploymentTopicArn"
+    events_trigger = next(t for t in triggers if t["TriggerName"] == "TaskDeploymentEvents")
+    assert "DeploymentRollback" in events_trigger["TriggerEvents"]
+    assert events_trigger["TriggerTargetArn"] == "DeploymentTopicArn"

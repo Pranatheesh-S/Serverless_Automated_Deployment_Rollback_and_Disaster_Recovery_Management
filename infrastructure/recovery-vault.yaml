@@ -1,0 +1,59 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Recovery region (ap-southeast-1) KMS key and destination AWS Backup vault
+
+Resources:
+  RecoveryKmsKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Customer-managed KMS key for recovery region backup vault and DynamoDB restores
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnableRootAccountPermissions
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: AllowRecoveryBackupAndDynamoDB
+            Effect: Allow
+            Principal:
+              Service:
+                - backup.amazonaws.com
+                - dynamodb.amazonaws.com
+            Action:
+              - kms:Encrypt
+              - kms:Decrypt
+              - kms:ReEncrypt*
+              - kms:GenerateDataKey*
+              - kms:DescribeKey
+              - kms:CreateGrant
+            Resource: '*'
+            Condition:
+              StringEquals:
+                kms:CallerAccount: !Ref AWS::AccountId
+
+  RecoveryKmsKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub 'alias/${AWS::StackName}-recovery'
+      TargetKeyId: !Ref RecoveryKmsKey
+
+  RecoveryBackupVault:
+    Type: AWS::Backup::BackupVault
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BackupVaultName: !Sub '${AWS::StackName}-tasks'
+      EncryptionKeyArn: !GetAtt RecoveryKmsKey.Arn
+
+Outputs:
+  RecoveryKmsKeyArn:
+    Value: !GetAtt RecoveryKmsKey.Arn
+  RecoveryVaultArn:
+    Value: !GetAtt RecoveryBackupVault.BackupVaultArn
+  RecoveryVaultName:
+    Value: !Ref RecoveryBackupVault
